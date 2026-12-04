@@ -53,6 +53,19 @@ Gower 距离使用拟合集数值范围缩放两个尺寸差值，类别不同�
 
 `capacity` 计可用回收篮数，优先分给可收件较多的兼容家族。每篮附代表件与按墙板分布的可拆卸部件清单；尺寸和材质不够匹配的可拆件转手工复拣，不能拆的原位件仅计数。验收可比较容量 0、5，检查篮间部件不重复，标签保持原位的部件无论容量均不会占篮。
 
+## 原卡 / 复测卡对号交接
+
+拆展时磁吸件的原卡与复测卡并不天然一一对应。对号会话保存两套卡与当前候选关系（候选边），按候选关系枚举全部完美匹配，每种「配法」都用**复测尺寸**重新做 Gower 平均链接层次聚类，并逐配法计算 `compatible_share`，门槛同为 ≥ 0.72。
+
+- `POST /api/reconciliations` 由分析员建立会话，提交原卡、复测卡（含复测 `thickness_mm`/`width_mm`）和候选边。建会话即按当前候选关系评估。
+- 每种配法都过门槛时，只有在**所有过门槛配法里始终落在同一对齐分群、且始终在门槛内**的件才进入稳定交接；其余件进入 `review_original_ids` 留待复核。分群按簇间最大成员重叠对齐，不依赖 R1/R2 序号。
+- 候选关系配不成完美匹配、复测尺寸变异不足或主要分群不足两个时，会话置为 `paused`，交接暂停。
+- 晚到的对号记录通过 `POST /api/reconciliations/{id}/candidate-edges` 追加候选边，`scope_version` 递增，交接按新候选范围重新判定；新范围仍配不齐则继续 `paused`。交接锁定后拒绝再扩范围，需另开会话。
+- 两人并发确认互相冲突的配对时，`pair_confirmations` 上 `(session_id, original_id)` 与 `(session_id, remeasure_id)` 两个唯一约束保证先入账的那笔生效，后到者收到 409 `pairing_conflict`。确认只接受当前候选范围内的边。
+- 审核员 `POST /api/reconciliations/{id}/handoff` 锁定交接；重复请求幂等返回同一笔。`GET /api/reconciliations/{id}/handoff` 回读时给出 `scope_version`、所用配法 `pairing_no`、完整配对 `mapping`、门槛与实测值（即对号依据），以及当前候选边，可逐条复核。
+
+领域规则在 `backend/src/domain/pairing.py`（候选关系与完美匹配枚举）、`remeasure.py`（复测尺寸重分群）、`reconcile.py`（门槛、稳定归并与配法选择），均为不依赖数据库的纯函数，由 `backend/tests/` 覆盖。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
